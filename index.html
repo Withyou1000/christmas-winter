@@ -78,6 +78,10 @@ h1{margin:2.3vh 0 1.2vh;word-spacing:.035em}
 .orb:hover,.orb[aria-pressed=true]{background:#fbdc9f1f;border-color:#ffe3a9ab}
 #about{margin-right:auto}
 #btnMusic[aria-pressed=true] .mute{display:none}
+#musicStatus:not([hidden]){
+  align-self:center;padding:5px 8px;border-radius:10px;background:#09132ccb;
+  color:#f4e4c8;font:12px/1.4 system-ui,sans-serif
+}
 #btnCam[aria-pressed=true]{box-shadow:0 0 10px #78e1ec52;color:#a0ffff}
 #tools,.deck,#topStar,#clock,#moon{visibility:hidden;opacity:0;transition:opacity .45s,visibility .45s}
 .wrapped #tools,.opening #tools,.intro #tools,.reveal #tools,.reveal .deck,.reveal.mode-tree :is(#topStar,#clock,#moon){opacity:1;visibility:visible}
@@ -116,6 +120,16 @@ body:not(.mode-tree) :is(.modes,#choices),body:not(.mode-scatter) .scattered,bod
 #handPreview[hidden]{display:none}
 #handPreview canvas{width:100%;height:auto;display:block;background:#050b19a8}
 #handLine{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#handPreview[data-state=loading] #handLine{
+  inset:0;clip-path:none;width:auto;height:auto;white-space:normal;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:8px;padding:6px;text-align:center
+}
+#handPreview[data-state=loading] #handLine::before{
+  content:'';width:13px;height:13px;border:1px solid #ffe2ac47;
+  border-top-color:#ffe2ac;border-radius:50%;animation:hand-loading .8s linear infinite
+}
+@keyframes hand-loading{to{transform:rotate(1turn)}}
 .now{opacity:0;left:50%;width:max-content;right:auto;top:30%;translate:-50% -8px;text-align:center;transition:opacity .25s,translate .25s;white-space:pre-line;font-size:15px;border:1px solid #ffdf9c5c}
 .now.on{opacity:1;translate:-50% 0}
 .finalizing .hud{visibility:hidden;opacity:0;pointer-events:none}
@@ -127,8 +141,6 @@ body:not(.mode-tree) :is(.modes,#choices),body:not(.mode-scatter) .scattered,bod
  #tools{gap:8px}.orb{width:39px;height:39px}
  .deck{bottom:max(3.6vh,var(--safe))}
  #handPreview{top:max(19%,calc(var(--lift) + 104px));width:clamp(97px,28vw,132px);border-radius:11px}
- .mode-scatter #handPreview{top:calc(var(--lift) + 48px)}
- .mode-focus #handPreview{top:calc(var(--lift) + 48px)}
 }
 @media(max-height:710px) and (max-aspect-ratio:11/10){
  .greet h2{font-size:6.9vh}.greet{top:calc(var(--lift) + 36px)}
@@ -373,7 +385,6 @@ body[data-render=unavailable] .cardTip{display:none}
 @media(max-width:370px){.focus-nav{gap:3px}.focus-nav button{padding-inline:9px}}
 
 </style>
-<script id="winterLoop" type="application/octet-stream" data-src="./media/winter-loop.mp3?v=6862c85b70"></script>
 </head>
 <body data-recipient="吴萱凌">
 <div class="frame"><i></i></div>
@@ -402,6 +413,7 @@ body[data-render=unavailable] .cardTip{display:none}
     <button class="orb" id="about" aria-label="探索小镇" title="探索小镇">
       <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.4"/><path d="m17 7-3.1 6.9L7 17l3.1-6.9Z"/><path d="m10 10 4 4"/></svg>
     </button>
+    <span id="musicStatus" role="status" hidden></span>
     <button hidden class="orb" id="letterShortcut" title="重读圣诞来信" aria-label="重读圣诞来信"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="m3 6 9 7 9-7"/></svg></button>
     <button class="orb" id="btnCam" aria-label="手势互动" aria-pressed="false" title="手势互动">
       <svg viewBox="0 0 24 24"><path d="M7 12V5a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-6a1.5 1.5 0 0 1 3 0v7-4.5a1.5 1.5 0 0 1 3 0v8.2C19 19 16.3 22 12 22c-2.8 0-4.6-1-6.3-3.6L2.3 13c-1-1.6 1.1-3.3 2.5-1.9L7 13.7Z"/></svg>
@@ -434,9 +446,10 @@ body[data-render=unavailable] .cardTip{display:none}
   <button id="moon" aria-label="轻敲月亮召唤雪橇"></button>
   <aside id="handPreview" aria-label="实时手势骨架" hidden>
     <canvas width="320" height="240" aria-hidden="true"></canvas>
+    <span id="handLine" role="status"></span>
   </aside>
-  <span id="handLine" role="status"></span>
 </div>
+<audio id="winterLoop" preload="none" loop hidden><source src="./media/winter-loop.m4a?v=928a2003d2" type="audio/mp4"><source src="./media/winter-loop.mp3?v=afb0244f25" type="audio/mpeg"></audio>
 <canvas id="frozen"></canvas>
 <dialog id="panel" aria-labelledby="panelTitle">
   <button id="closePanel" aria-label="关闭">×</button>
@@ -4808,8 +4821,8 @@ void main(){
       if (s !== current) return;
 
       s.loadingModel = true;
-      deadline(s, 30000, '手势模型加载超时，请检查网络或用手指轻点。');
-      onState('loading', '正在准备手势识别…');
+      deadline(s, 60000, '手势模型加载超时，请检查网络后重试。');
+      onState('loading', '正在加载手势模型…');
       if (s !== current) return;
       // A standalone gift can supply lazy blob URLs, a fileset and the model
       // bytes. No import, model request or decoding happens before consent.
@@ -4855,7 +4868,7 @@ void main(){
       document.addEventListener('visibilitychange', onHide);
       window.addEventListener('pagehide', stop);
       deadline(s, 45000, '未获得相机权限，请用手指轻点。');
-      onState('loading', '请允许使用相机，画面只在本机识别。');
+      onState('loading', '等待相机授权…');
       if (current === s) setup(s).catch(error => {
         if (s !== current) return;
         if (s.loadingModel) return fail(s, '手势模型加载失败，请检查网络或用手指轻点。');
@@ -8031,6 +8044,7 @@ function drawSleigh(ctx, W, H, t, route=null) {
     openGift.disabled=false;
     document.body.classList.remove('incoming');
     if(skipped){
+      playGiftMusic();
       delivery.ring=-10;
       openGift.focus({preventScroll:true});
     }
@@ -8187,7 +8201,7 @@ function drawSleigh(ctx, W, H, t, route=null) {
 
   openGift.addEventListener('click', () => {
     gift.t = 0; gift.opening = true;
-    if(!optedOut&&!musicOn) setPlaying(true);
+    playGiftMusic();
     chime([79,83,86,91],.15,.12);
     openGift.disabled = true;
     document.body.classList.add('opening');
@@ -8718,96 +8732,95 @@ function drawSleigh(ctx, W, H, t, route=null) {
     g.gain.exponentialRampToValueAtTime(0.0001, at + dur * 2.0);
     o1.start(at); o2.start(at); o1.stop(at + dur * 2.1); o2.stop(at + dur * 2.1);
   }
-  // The song and the interaction bells share a clock. Suspending that clock
-  // pauses the loop in place, including when the page goes into the background.
-  let songReady, pendingSongBytes;
-
-  function downloadSong(url, priority) {
-    if (!pendingSongBytes) {
-      pendingSongBytes = fetch(url, {priority})
-        .then(response => {
-          if (!response.ok) throw new Error('Music download failed');
-          return response.arrayBuffer();
-        })
-        .catch(error => {
-          pendingSongBytes = null;
-          throw error;
-        });
-    }
-    return pendingSongBytes;
-  }
+  const winterLoop = document.getElementById('winterLoop');
+  const musicStatus = document.getElementById('musicStatus');
+  let musicMutedByVisitor = false;
+  let musicLoadFailed = false;
+  let playRequest = 0;
 
   function warmSongAfterPaint() {
-    const url = document.getElementById('winterLoop').dataset.src;
-    if (!url || navigator.connection?.saveData) return;
+    if (location.protocol === 'file:' || navigator.connection?.saveData) return;
     requestAnimationFrame(() => requestAnimationFrame(() => {
-      setTimeout(() => {
-        if (!document.hidden && !songReady && !optedOut) {
-          downloadSong(url, 'low').catch(() => {});
-        }
-      }, 300);
+      if (!document.hidden && !musicOn && !musicMutedByVisitor) winterLoop.preload = 'metadata';
     }));
   }
 
-  async function loadSong() {
-    const track = document.getElementById('winterLoop');
-    const bytes = track.dataset.src
-      ? await downloadSong(track.dataset.src, 'high')
-      : Uint8Array.from(atob(track.textContent.trim()), ch => ch.charCodeAt(0)).buffer;
-    pendingSongBytes = null;
-    const decoded = await audioCtx.decodeAudioData(bytes);
-    const song = audioCtx.createBufferSource();
-    song.buffer = decoded;
-    song.loop = true;
-    const volume = audioCtx.createGain();
-    volume.gain.setValueAtTime(0, audioCtx.currentTime);
-    volume.gain.linearRampToValueAtTime(.62, audioCtx.currentTime + 1.2);
-    song.connect(volume);
-    volume.connect(master);
-    song.start();
+  function showMusicLoading(loading) {
+    musicStatus.textContent = loading ? '音乐加载中…' : '';
+    musicStatus.hidden = !loading;
   }
 
-  function setPlaying(on) {
-    if (on === musicOn) return;
+  function resumeBells() {
     const Context = window.AudioContext || window.webkitAudioContext;
-    if (!Context) {
-      showToast('请使用支持音频播放的浏览器。');
-      return;
-    }
-    if (!audioCtx) {
-      try {
+    if (!Context) return;
+    try {
+      if (!audioCtx) {
         audioCtx = new Context();
         master = audioCtx.createGain();
         master.connect(audioCtx.destination);
-      } catch {
-        showToast('暂时无法开启声音。');
-        return;
       }
+      audioCtx.resume().catch(() => {});
+    } catch { /* The music can play even if Web Audio is unavailable. */ }
+  }
+
+  function pauseSong() {
+    ++playRequest;
+    winterLoop.pause();
+    audioCtx?.suspend().catch(() => {});
+    showMusicLoading(false);
+  }
+
+  function playSong() {
+    const request = ++playRequest;
+    if (musicLoadFailed) {
+      musicLoadFailed = false;
+      winterLoop.load();
     }
+    showMusicLoading(winterLoop.readyState < HTMLMediaElement.HAVE_FUTURE_DATA);
+    // Calling play in the click or pointer-up handler lets mobile browsers
+    // authorize playback even while the media is still buffering.
+    winterLoop.play().catch(error => {
+      if (request !== playRequest || !musicOn) return;
+      setPlaying(false);
+      const hint = error.name === 'NotAllowedError' ? '点右上角音符播放音乐。' : '音乐加载失败，点音符重试。';
+      showToast(hint);
+    });
+    resumeBells();
+  }
+
+  function setPlaying(on) {
     musicOn = on;
     btnMusic.setAttribute('aria-pressed', String(on));
     btnMusic.title = on ? '暂停音乐' : '播放音乐';
     btnMusic.setAttribute('aria-label', btnMusic.title);
-    if (!on) {
-      audioCtx.suspend().catch(() => {});
-      return;
-    }
-    audioCtx.resume().catch(() => {
-      setPlaying(false);
-      showToast('请点音符重新播放。');
-    });
-    if (!songReady) {
-      songReady = loadSong().catch(() => {
-        songReady = null;
-        setPlaying(false);
-        showToast('音乐加载失败，请点音符重试。');
-      });
-    }
+    if (on) playSong();
+    else pauseSong();
   }
 
+  function playGiftMusic() {
+    if (!musicOn && !musicMutedByVisitor) setPlaying(true);
+  }
+
+  winterLoop.addEventListener('waiting', () => {
+    if (musicOn && !document.hidden) showMusicLoading(true);
+  });
+  winterLoop.addEventListener('error', event => {
+    if (event.target !== winterLoop && event.target !== winterLoop.lastElementChild) return;
+    musicLoadFailed = true;
+    if (musicOn) {
+      setPlaying(false);
+      showToast('音乐加载失败，点音符重试。');
+    }
+  }, true);
+  winterLoop.addEventListener('playing', () => showMusicLoading(false));
   btnMusic.addEventListener('click', () => {
-    optedOut = musicOn;
+    musicMutedByVisitor = musicOn;
     setPlaying(!musicOn);
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!musicOn) return;
+    if (document.hidden) pauseSong();
+    else playSong();
   });
   function resize() {
     DPR = Math.min(window.devicePixelRatio || 1, 2);
@@ -8881,7 +8894,7 @@ function drawSleigh(ctx, W, H, t, route=null) {
     return {
       setState(state, message) {
         panel.dataset.state = state;
-        panel.hidden = state !== 'live';
+        panel.hidden = state !== 'live' && state !== 'loading';
         clear();
         if (state === 'live') label('把手伸到镜头前');
         else label(state === 'loading' ? message : '');
@@ -9226,19 +9239,20 @@ function drawSleigh(ctx, W, H, t, route=null) {
     if(!pull)return;
     ribbon=clamp((e.clientX-pull.x)/90,-1,1);
     shortTrail(e.clientX,e.clientY);
-    if(Math.hypot(e.clientX-pull.x,e.clientY-pull.y)>43){pull=null;openGift.click()}
+    if(Math.hypot(e.clientX-pull.x,e.clientY-pull.y)>43)pull.ready=true;
   };
-  openGift.onlostpointercapture=openGift.onpointercancel=openGift.onpointerup=()=>{pull=null;ribbon=0};
-  let optedOut=false;
+  openGift.onpointerup=()=>{
+    const ready=pull?.ready;
+    pull=null;ribbon=0;
+    if(ready)openGift.click();
+  };
+  openGift.onlostpointercapture=openGift.onpointercancel=()=>{pull=null;ribbon=0};
   byId('skip').onclick=()=>{
+    playGiftMusic();
     if(gift.active){gift.active=false;body.classList.remove('opening','wrapped')}
     camAnim=1;finishIntro();
   };
-  function musicWhenVisible(){
-    if(document.hidden){endHold();if(audioCtx&&musicOn)audioCtx.suspend()}
-    else if(audioCtx&&musicOn)audioCtx.resume().catch(()=>setPlaying(false));
-  }
-  document.addEventListener('visibilitychange',musicWhenVisible);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)endHold()});
 
   // Keep the existing scene and touch controls if WebGL 2 isn't available.
   const stage=byId('evergreen');
