@@ -120,15 +120,19 @@ body:not(.mode-tree) :is(.modes,#choices),body:not(.mode-scatter) .scattered,bod
 #handPreview[hidden]{display:none}
 #handPreview canvas{width:100%;height:auto;display:block;background:#050b19a8}
 #handLine{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-#handPreview[data-state=loading] #handLine{
-  inset:0;clip-path:none;width:auto;height:auto;white-space:normal;
-  display:flex;flex-direction:column;align-items:center;justify-content:center;
-  gap:8px;padding:6px;text-align:center
+#handPreview:is([data-state=loading],[data-state=error]) .hand-loader{
+  position:absolute;inset:0;display:grid;align-content:center;justify-items:center;
+  gap:6px;padding:6px;text-align:center
 }
-#handPreview[data-state=loading] #handLine::before{
+#handPreview:is([data-state=loading],[data-state=error]) #handLine{
+  position:static;clip-path:none;width:auto;height:auto;white-space:normal
+}
+#handPreview[data-state=loading]:not([data-downloading]) .hand-loader::before{
   content:'';width:13px;height:13px;border:1px solid #ffe2ac47;
   border-top-color:#ffe2ac;border-radius:50%;animation:hand-loading .8s linear infinite
 }
+#handPreview progress{width:77%;height:5px;accent-color:#ffe2ac}
+.hand-percent{font-variant-numeric:tabular-nums}
 @keyframes hand-loading{to{transform:rotate(1turn)}}
 .now{opacity:0;left:50%;width:max-content;right:auto;top:30%;translate:-50% -8px;text-align:center;transition:opacity .25s,translate .25s;white-space:pre-line;font-size:15px;border:1px solid #ffdf9c5c}
 .now.on{opacity:1;translate:-50% 0}
@@ -446,7 +450,11 @@ body[data-render=unavailable] .cardTip{display:none}
   <button id="moon" aria-label="轻敲月亮召唤雪橇"></button>
   <aside id="handPreview" aria-label="实时手势骨架" hidden>
     <canvas width="320" height="240" aria-hidden="true"></canvas>
-    <span id="handLine" role="status"></span>
+    <div class="hand-loader">
+      <span id="handLine" role="status"></span>
+      <progress aria-label="手势模型下载进度" max="100" hidden></progress>
+      <span class="hand-percent" aria-hidden="true" hidden></span>
+    </div>
   </aside>
 </div>
 <audio id="winterLoop" preload="none" loop hidden><source src="./media/winter-loop.m4a?v=928a2003d2" type="audio/mp4"><source src="./media/winter-loop.mp3?v=afb0244f25" type="audio/mpeg"></audio>
@@ -459,7 +467,8 @@ body[data-render=unavailable] .cardTip{display:none}
 <script>
 if(location.protocol!=='file:'){
   const root=new URL('./hands/',location.href).href;
-  window.GIFT_HAND_ASSETS={module:root+'vision_bundle.mjs',wasm:root.slice(0,-1),model:root+'hand_landmarker.task'};
+  window.GIFT_HAND_ASSETS={module:root+'vision_bundle.mjs',wasm:root.slice(0,-1),model:root+'hand_landmarker.task',
+    modelBytes:7819105,wasmSizes:{"vision_wasm_internal.wasm": 8689767, "vision_wasm_nosimd_internal.wasm": 8554370}};
 }
 (()=>{/**
  * @license
@@ -4725,7 +4734,9 @@ void main(){
     if (stream) for (const track of stream.getTracks()) track.stop();
   }
 
-  window.createGiftHands = function createGiftHands({onState, onGesture, onLandmarks = () => {}}) {
+  window.createGiftHands = function createGiftHands({
+    onState, onGesture, onLandmarks = () => {}, onModelProgress = () => {}
+  }) {
     let current = null;
 
     // A session also owns pending asynchronous work. In particular, an
@@ -4738,6 +4749,7 @@ void main(){
       document.removeEventListener('visibilitychange', onHide);
       window.removeEventListener('pagehide', stop);
       s.abort.abort();
+      if (s.wasmUrl) URL.revokeObjectURL(s.wasmUrl);
       stopTracks(s.stream);
       if (s.video) {
         s.video.pause();
@@ -4755,6 +4767,67 @@ void main(){
     function deadline(s, ms, message) {
       clearTimeout(s.timeout);
       s.timeout = setTimeout(() => fail(s, message), ms);
+    }
+
+    async function downloadAsset(s, url, onBytes) {
+      const response = await fetch(url, {signal: s.abort.signal});
+      if (!response.ok) throw new Error('Hand recognition asset unavailable');
+      if (!response.body || typeof TransformStream !== 'function') {
+        if (s === current) onBytes(null);
+        return new Uint8Array(await response.arrayBuffer());
+      }
+
+      // The stream yields decoded bytes even when the CDN compresses the file.
+      // Content-Length in that case describes the transfer, not this stream.
+      let received = 0;
+      const body = response.body.pipeThrough(new TransformStream({
+        transform(chunk, controller) {
+          received += chunk.byteLength;
+          if (s === current) onBytes(received);
+          controller.enqueue(chunk);
+        }
+      }));
+      return new Uint8Array(await new Response(body).arrayBuffer());
+    }
+
+    async function prepareDetector(s, urls) {
+      const mp = await import(urls.module);
+      if (s !== current) return;
+      const fileset = urls.fileset ?? await mp.FilesetResolver.forVisionTasks(urls.wasm);
+      if (s !== current) return;
+
+      let model = urls.modelBuffer;
+      let files = fileset;
+      if (!model) {
+        const wasmName = fileset.wasmBinaryPath?.split('/').pop();
+        const wasmBytes = urls.wasmSizes?.[wasmName];
+        const downloads = [urls.model];
+        if (wasmBytes) downloads.push(fileset.wasmBinaryPath);
+        const total = urls.modelBytes ? urls.modelBytes + (wasmBytes || 0) : 0;
+        const received = downloads.map(() => 0);
+        const stalled = '下载中断了，点小手重试。';
+        deadline(s, 35000, stalled);
+        onState('loading', '下载手势组件');
+        onModelProgress(0, total);
+        const [downloadedModel, wasm] = await Promise.all(downloads.map((url, index) =>
+          downloadAsset(s, url, bytes => {
+            received[index] = bytes;
+            const canMeasure = received.every(value => value !== null);
+            // Only time out a stalled transfer. A slow connection can keep
+            // downloading while bytes are arriving.
+            deadline(s, canMeasure ? 35000 : 180000, stalled);
+            const done = received.reduce((sum, value) => sum + value, 0);
+            onModelProgress(done, canMeasure ? total : 0);
+          })
+        ));
+        if (s !== current) return;
+        model = downloadedModel;
+        if (wasm) {
+          s.wasmUrl = URL.createObjectURL(new Blob([wasm], {type:'application/wasm'}));
+          files = {...fileset, wasmBinaryPath:s.wasmUrl};
+        }
+      }
+      return {mp, model, files};
     }
 
     function watch(s) {
@@ -4821,24 +4894,19 @@ void main(){
       if (s !== current) return;
 
       s.loadingModel = true;
-      deadline(s, 60000, '手势模型加载超时，请检查网络后重试。');
-      onState('loading', '正在加载手势模型…');
+      deadline(s, 35000, '手势组件加载超时，点小手重试。');
+      onState('loading', '正在准备手势识别…');
       if (s !== current) return;
       // A standalone gift can supply lazy blob URLs, a fileset and the model
       // bytes. No import, model request or decoding happens before consent.
       const assets = window.GIFT_HAND_ASSETS;
       const urls = {...defaults, ...typeof assets === 'function' ? await assets() : assets};
       if (s !== current) return;
-      const [mp, model] = await Promise.all([
-        import(urls.module),
-        urls.modelBuffer ?? fetch(urls.model, {signal: s.abort.signal}).then(async response => {
-          if (!response.ok) throw new Error('Model unavailable');
-          return new Uint8Array(await response.arrayBuffer());
-        })
-      ]);
+      const prepared = await prepareDetector(s, urls);
       if (s !== current) return;
-      const files = urls.fileset ?? await mp.FilesetResolver.forVisionTasks(urls.wasm);
-      if (s !== current) return;
+      const {mp, model, files} = prepared;
+      deadline(s, 30000, '识别启动超时，点小手重试。');
+      onState('loading', '正在初始化手势识别…');
       const create = delegate => mp.HandLandmarker.createFromOptions(files, {
         baseOptions: {modelAssetBuffer: model.slice(), delegate},
         runningMode: 'VIDEO',
@@ -4851,6 +4919,10 @@ void main(){
         detector = await create('CPU');
       }
       if (s !== current) { detector.close(); return; }
+      if (s.wasmUrl) {
+        URL.revokeObjectURL(s.wasmUrl);
+        s.wasmUrl = null;
+      }
       s.detector = detector;
       deadline(s, 9000, '没有收到相机画面，请重新开启。');
       watch(s);
@@ -4871,7 +4943,7 @@ void main(){
       onState('loading', '等待相机授权…');
       if (current === s) setup(s).catch(error => {
         if (s !== current) return;
-        if (s.loadingModel) return fail(s, '手势模型加载失败，请检查网络或用手指轻点。');
+        if (s.loadingModel) return fail(s, '手势识别加载失败，点小手重试。');
         if (error?.name === 'NotAllowedError' || error?.name === 'SecurityError')
           return fail(s, '相机未获授权，轻点屏幕也能玩。');
         if (error?.name === 'NotFoundError') return fail(s, '没有找到相机，请用手指轻点。');
@@ -8875,6 +8947,8 @@ function drawSleigh(ctx, W, H, t, route=null) {
   function makeHandPreview(panel, status) {
     const surface = panel.querySelector('canvas');
     const painter = surface.getContext('2d');
+    const progress = panel.querySelector('progress');
+    const percent = panel.querySelector('.hand-percent');
     const fingers = [
       [0, 1, 2, 3, 4], [0, 5, 6, 7, 8], [0, 9, 10, 11, 12],
       [0, 13, 14, 15, 16], [0, 17, 18, 19, 20], [5, 9, 13, 17]
@@ -8894,10 +8968,27 @@ function drawSleigh(ctx, W, H, t, route=null) {
     return {
       setState(state, message) {
         panel.dataset.state = state;
-        panel.hidden = state !== 'live' && state !== 'loading';
+        panel.hidden = !['live', 'loading', 'error'].includes(state);
+        delete panel.dataset.downloading;
+        progress.hidden = percent.hidden = true;
         clear();
         if (state === 'live') label('把手伸到镜头前');
-        else label(state === 'loading' ? message : '');
+        else label(panel.hidden ? '' : message);
+      },
+      setDownloadProgress(received, total) {
+        if (panel.dataset.state !== 'loading') return;
+        panel.dataset.downloading = 'true';
+        progress.hidden = false;
+        percent.hidden = !total;
+        if (!total) {
+          progress.removeAttribute('value');
+          return;
+        }
+        const value = Math.min(99, Math.floor(received * 100 / total));
+        if (!progress.hasAttribute('value') || progress.value !== value) {
+          progress.value = value;
+          percent.textContent = value + '%';
+        }
       },
       update(landmarks, aspect) {
         if (panel.dataset.state !== 'live') return;
@@ -9005,6 +9096,7 @@ function drawSleigh(ctx, W, H, t, route=null) {
   const handPreview=makeHandPreview(byId('handPreview'),byId('handLine'));
   const hands=window.createGiftHands({
     onLandmarks:handPreview.update,
+    onModelProgress:handPreview.setDownloadProgress,
     onState(state,msg){
       const active=state==='loading'||state==='live';
       STATE.hand.enabled=state==='live';
@@ -9012,7 +9104,7 @@ function drawSleigh(ctx, W, H, t, route=null) {
       byId('btnCam').setAttribute('aria-label',active?'关闭手势':'手势互动');
       byId('btnCam').title=active?'关闭手势':'手势互动';
       handPreview.setState(state,msg);
-      if(!active)showToast(msg);
+      if(state==='stopped')showToast(msg);
     },
     onGesture(action,value){
       if(panel.open||themeBusy()||wishing||heldAt||gift.active||INTRO.on)return;
@@ -9042,6 +9134,7 @@ function drawSleigh(ctx, W, H, t, route=null) {
   }
   byId('btnCam').onclick=()=>{
     if (hands.active) hands.stop();
+    else if (byId('handPreview').dataset.state === 'error') hands.start();
     else openHandGuide();
   };
   let wipe=null, uncover=false;
