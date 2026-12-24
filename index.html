@@ -402,7 +402,7 @@ body[data-render=unavailable] .cardTip{display:none}
     <p>吴萱凌，窗外有一份你的礼物</p>
   </div>
   <button id="openGift" aria-label="解开蝴蝶结，打开圣诞礼盒">
-    <span class="gift-hint"><i></i>轻划丝带，拆开礼物<i></i></span>
+    <span class="gift-hint"><i></i>轻点礼盒或划开丝带<i></i></span>
   </button>
   <div id="wishReveal" role="status"></div>
 </div>
@@ -8271,7 +8271,8 @@ function drawSleigh(ctx, W, H, t, route=null) {
     }
   }
 
-  openGift.addEventListener('click', () => {
+  function unwrapGift() {
+    if (openGift.disabled || !gift.active || gift.opening) return;
     gift.t = 0; gift.opening = true;
     playGiftMusic();
     chime([79,83,86,91],.15,.12);
@@ -8280,7 +8281,8 @@ function drawSleigh(ctx, W, H, t, route=null) {
     const name = document.createElement('em');
     name.textContent = document.body.dataset.recipient;
     greeting.replaceChildren('圣诞快乐，',name);
-  });
+  }
+  openGift.addEventListener('click', unwrapGift);
 
   function giftTag(g,t) {
     g.save();
@@ -8817,9 +8819,9 @@ function drawSleigh(ctx, W, H, t, route=null) {
     }));
   }
 
-  function showMusicLoading(loading) {
-    musicStatus.textContent = loading ? '音乐加载中…' : '';
-    musicStatus.hidden = !loading;
+  function showMusicStatus(message = '') {
+    musicStatus.textContent = message;
+    musicStatus.hidden = !message;
   }
 
   function resumeBells() {
@@ -8839,55 +8841,56 @@ function drawSleigh(ctx, W, H, t, route=null) {
     ++playRequest;
     winterLoop.pause();
     audioCtx?.suspend().catch(() => {});
-    showMusicLoading(false);
+    showMusicStatus();
   }
 
-  function playSong() {
+  function playSong(explicit = false) {
     const request = ++playRequest;
     if (musicLoadFailed) {
       musicLoadFailed = false;
       winterLoop.load();
     }
-    showMusicLoading(winterLoop.readyState < HTMLMediaElement.HAVE_FUTURE_DATA);
-    // Calling play in the click or pointer-up handler lets mobile browsers
-    // authorize playback even while the media is still buffering.
+    showMusicStatus(winterLoop.readyState < HTMLMediaElement.HAVE_FUTURE_DATA ? '音乐加载中…' : '');
+    // Keep playback in the input handler even while the media is buffering.
     winterLoop.play().catch(error => {
       if (request !== playRequest || !musicOn) return;
       setPlaying(false);
-      const hint = error.name === 'NotAllowedError' ? '点右上角音符播放音乐。' : '音乐加载失败，点音符重试。';
-      showToast(hint);
+      if (error.name !== 'NotAllowedError') showMusicStatus('音乐加载失败，点音符重试');
+      else if (explicit) showMusicStatus('浏览器限制播放');
     });
     resumeBells();
   }
 
-  function setPlaying(on) {
+  function setPlaying(on, explicit = false) {
     musicOn = on;
     btnMusic.setAttribute('aria-pressed', String(on));
     btnMusic.title = on ? '暂停音乐' : '播放音乐';
     btnMusic.setAttribute('aria-label', btnMusic.title);
-    if (on) playSong();
+    if (on) playSong(explicit);
     else pauseSong();
   }
 
   function playGiftMusic() {
-    if (!musicOn && !musicMutedByVisitor) setPlaying(true);
+    if (musicMutedByVisitor) return;
+    if (!musicOn) setPlaying(true);
+    else if (winterLoop.paused) playSong();
   }
 
   winterLoop.addEventListener('waiting', () => {
-    if (musicOn && !document.hidden) showMusicLoading(true);
+    if (musicOn && !document.hidden) showMusicStatus('音乐加载中…');
   });
   winterLoop.addEventListener('error', event => {
     if (event.target !== winterLoop && event.target !== winterLoop.lastElementChild) return;
     musicLoadFailed = true;
     if (musicOn) {
       setPlaying(false);
-      showToast('音乐加载失败，点音符重试。');
+      showMusicStatus('音乐加载失败，点音符重试');
     }
   }, true);
-  winterLoop.addEventListener('playing', () => showMusicLoading(false));
+  winterLoop.addEventListener('playing', () => showMusicStatus());
   btnMusic.addEventListener('click', () => {
     musicMutedByVisitor = musicOn;
-    setPlaying(!musicOn);
+    setPlaying(!musicOn, true);
   });
   document.addEventListener('visibilitychange', () => {
     if (!musicOn) return;
@@ -9324,6 +9327,10 @@ function drawSleigh(ctx, W, H, t, route=null) {
   };
   // Click, keyboard activation and a deliberate short pull are equivalent.
   let pull=null,ribbon=0;
+  // Give touch browsers the original contact before it becomes a swipe.
+  openGift.addEventListener('touchstart',e=>{
+    if (e.isTrusted && e.touches.length===1 && !openGift.disabled) playGiftMusic();
+  },{passive:true});
   openGift.onpointerdown=e=>{
     if(e.button!==0)return;
     pull={x:e.clientX,y:e.clientY};openGift.setPointerCapture(e.pointerId);
@@ -9337,7 +9344,7 @@ function drawSleigh(ctx, W, H, t, route=null) {
   openGift.onpointerup=()=>{
     const ready=pull?.ready;
     pull=null;ribbon=0;
-    if(ready)openGift.click();
+    if(ready)unwrapGift();
   };
   openGift.onlostpointercapture=openGift.onpointercancel=()=>{pull=null;ribbon=0};
   byId('skip').onclick=()=>{
